@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Didact - Build Your Own React Demo</title>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      background: #f8fafc;
+      color: #0f172a;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 40px 20px;
+      margin: 0;
+    }
+    .card {
+      background: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 12px;
+      box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.05);
+      padding: 32px;
+      width: 100%;
+      max-width: 480px;
+      margin-bottom: 24px;
+    }
+    h1 {
+      font-size: 24px;
+      margin-top: 0;
+      margin-bottom: 12px;
+      color: #1e293b;
+    }
+    p {
+      color: #64748b;
+      margin-bottom: 20px;
+      line-height: 1.5;
+    }
+    .badge {
+      display: inline-block;
+      padding: 4px 10px;
+      background: #e0f2fe;
+      color: #0369a1;
+      border-radius: 6px;
+      font-size: 13px;
+      font-weight: 600;
+      margin-bottom: 16px;
+    }
+    .btn-group {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+    }
+    button {
+      background: #2563eb;
+      color: white;
+      border: none;
+      padding: 10px 18px;
+      border-radius: 8px;
+      font-size: 15px;
+      font-weight: 500;
+      cursor: pointer;
+      transition: background 0.15s ease;
+    }
+    button:hover {
+      background: #1d4ed8;
+    }
+    .counter-display {
+      font-size: 32px;
+      font-weight: 700;
+      color: #0f172a;
+      min-width: 60px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script type="module">
+    import Didact, { createElement, render, useState } from "../src/didact.js";
+
+    function App() {
+      const [count, setCount] = useState(0);
+
+      return createElement(
+        "div",
+        { className: "card" },
+        createElement("div", { className: "badge" }, "Concurrent Fiber Architecture"),
+        createElement("h1", null, "Didact: React from Scratch"),
+        createElement(
+          "p",
+          null,
+          "This UI is rendered using a custom Fiber reconciler, cooperative scheduler (requestIdleCallback), and useState hook."
+        ),
+        createElement(
+          "div",
+          { className: "btn-group" },
+          createElement(
+            "button",
+            { onclick: () => setCount((c) => c - 1) },
+            "- Decrement"
+          ),
+          createElement("span", { className: "counter-display" }, `${count}`),
+          createElement(
+            "button",
+            { onclick: () => setCount((c) => c + 1) },
+            "+ Increment"
+          )
+        )
+      );
+    }
+
+    const container = document.getElementById("root");
+    render(createElement(App), container);
+  </script>
+</body>
+</html>
+

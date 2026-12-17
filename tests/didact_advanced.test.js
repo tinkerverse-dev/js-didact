@@ -1,0 +1,201 @@
+/**
+ * Advanced tests for Didact: useEffect (lifecycle, dependencies, cleanups) and useRef.
+ */
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import Didact, { createElement, render, useState, useEffect, useRef } from "../src/didact.js";
+
+// Mock minimal DOM tree for headless Node test environment
+class MockNode {
+  constructor(type = "element") {
+    this.nodeType = type;
+    this.childNodes = [];
+    this.attributes = {};
+    this.listeners = {};
+  }
+
+  appendChild(child) {
+    child.parentNode = this;
+    this.childNodes.push(child);
+    return child;
+  }
+
+  removeChild(child) {
+    const idx = this.childNodes.indexOf(child);
+    if (idx !== -1) {
+      this.childNodes.splice(idx, 1);
+      child.parentNode = null;
+    }
+  }
+
+  addEventListener(type, handler) {
+    this.listeners[type] = handler;
+  }
+
+  removeEventListener(type) {
+    delete this.listeners[type];
+  }
+}
+
+class MockElement extends MockNode {
+  constructor(tagName) {
+    super("element");
+    this.tagName = tagName.toUpperCase();
+  }
+}
+
+class MockTextNode extends MockNode {
+  constructor(text) {
+    super("text");
+    this.nodeValue = text;
+  }
+}
+
+const mockDocument = {
+  createElement(tag) {
+    return new MockElement(tag);
+  },
+  createTextNode(text) {
+    return new MockTextNode(text);
+  },
+};
+
+globalThis.__didact_document = mockDocument;
+
+test("useEffect runs after initial mount", async () => {
+  const container = new MockElement("div");
+  let effectRan = 0;
+
+  function MyComponent() {
+    useEffect(() => {
+      effectRan++;
+    }, []);
+
+    return createElement("div", null, "Hello");
+  }
+
+  render(createElement(MyComponent), container);
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(effectRan, 1);
+});
+
+test("useEffect dependency check: skips when deps unchanged, runs when deps change", async () => {
+  const container = new MockElement("div");
+  let effectRunCount = 0;
+  let updateStateTrigger = null;
+
+  function Counter() {
+    const [count, setCount] = useState(0);
+    const [other, setOther] = useState("a");
+    updateStateTrigger = { setCount, setOther };
+
+    // Effect only depends on [count]
+    useEffect(() => {
+      effectRunCount++;
+    }, [count]);
+
+    return createElement("div", null, `Count: ${count}`);
+  }
+
+  render(createElement(Counter), container);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(effectRunCount, 1);
+
+  // Updating unrelated state 'other' should NOT trigger effect
+  updateStateTrigger.setOther("b");
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(effectRunCount, 1);
+
+  // Updating 'count' SHOULD trigger effect
+  updateStateTrigger.setCount(1);
+  await new Promise((r) => setTimeout(r, 50));
+  assert.equal(effectRunCount, 2);
+});
+
+test("useEffect cleanup runs before re-execution and on component unmount", async () => {
+  const container = new MockElement("div");
+  let cleanupCount = 0;
+  let effectCount = 0;
+  let toggleVisibility = null;
+  let updateVal = null;
+
+  function Child({ val }) {
+    useEffect(() => {
+      effectCount++;
+      return () => {
+        cleanupCount++;
+      };
+    }, [val]);
+
+    return createElement("span", null, `val: ${val}`);
+  }
+
+  function App() {
+    const [visible, setVisible] = useState(true);
+    const [val, setVal] = useState(1);
+    toggleVisibility = setVisible;
+    updateVal = setVal;
+
+    return createElement(
+      "div",
+      null,
+      visible ? createElement(Child, { val }) : createElement("p", null, "Hidden")
+    );
+  }
+
+  render(createElement(App), container);
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(effectCount, 1);
+  assert.equal(cleanupCount, 0);
+
+  // Change dependency 'val'
+  updateVal(2);
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(effectCount, 2);
+  assert.equal(cleanupCount, 1); // Cleaned up first effect
+
+  // Unmount Child component
+  toggleVisibility(false);
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(cleanupCount, 2); // Cleaned up second effect on unmount
+});
+
+test("useRef persists reference across re-renders and allows mutable current", async () => {
+  const container = new MockElement("div");
+  let refInstance1 = null;
+  let refInstance2 = null;
+  let triggerRender = null;
+
+  function RefComponent() {
+    const [count, setCount] = useState(0);
+    triggerRender = setCount;
+    const myRef = useRef(100);
+
+    if (count === 0) {
+      refInstance1 = myRef;
+      myRef.current = 200;
+    } else {
+      refInstance2 = myRef;
+    }
+
+    return createElement("div", null, `Count: ${count}`);
+  }
+
+  render(createElement(RefComponent), container);
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.equal(refInstance1.current, 200);
+
+  // Re-render
+  triggerRender(1);
+  await new Promise((r) => setTimeout(r, 50));
+
+  assert.strictEqual(refInstance1, refInstance2);
+  assert.equal(refInstance2.current, 200);
+});
+
