@@ -199,3 +199,57 @@ test("useRef persists reference across re-renders and allows mutable current", a
   assert.equal(refInstance2.current, 200);
 });
 
+
+test("deleting a child fiber does not run cleanup of surviving siblings", async () => {
+  const container = globalThis.__didact_document.createElement("div");
+  let removedCleaned = 0;
+  let keptCleaned = 0;
+
+  function Kept() {
+    Didact.useEffect(() => () => {
+      keptCleaned += 1;
+    }, []);
+    return Didact.createElement("span", null, "kept");
+  }
+
+  function Ephemeral() {
+    Didact.useEffect(() => () => {
+      removedCleaned += 1;
+    }, []);
+    return Didact.createElement("em", null, "temp");
+  }
+
+  function NullComp() {
+    return null;
+  }
+
+  Didact.render(
+    Didact.createElement("div", null, Didact.createElement(Ephemeral), Didact.createElement(Kept)),
+    container
+  );
+  await new Promise((r) => setTimeout(r, 40));
+
+  Didact.render(
+    Didact.createElement("div", null, Didact.createElement(NullComp), Didact.createElement(Kept)),
+    container
+  );
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert.equal(removedCleaned, 1);
+  assert.equal(keptCleaned, 0);
+
+  // Also ensure deleting a null-returning function component does not crash
+  Didact.render(Didact.createElement("div", null, Didact.createElement(Kept)), container);
+  await new Promise((r) => setTimeout(r, 40));
+});
+
+test("hooks called outside function component throw clear error and conditional false children omitted", () => {
+  assert.throws(() => Didact.useState(0), /only be called inside a function component/);
+  assert.throws(() => Didact.useEffect(() => {}, []), /only be called inside a function component/);
+  assert.throws(() => Didact.useRef(null), /only be called inside a function component/);
+  assert.throws(() => Didact.render(Didact.createElement("div"), null), /valid container/);
+
+  const vnode = Didact.createElement("div", null, false, null, undefined, "visible");
+  assert.equal(vnode.props.children.length, 1);
+  assert.equal(vnode.props.children[0].props.nodeValue, "visible");
+});

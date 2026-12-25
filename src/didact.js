@@ -1,16 +1,15 @@
 /**
- * Didact - Build Your Own React from Scratch.
- * 
+ * Didact - Minimal React-Compatible Fiber Reconciler and Hooks Engine.
+ *
  * Features:
  * 1. JSX / createElement & text element normalization
  * 2. Fiber Architecture (parent, child, sibling, alternate)
  * 3. Concurrent Mode with cooperative workLoop scheduler
  * 4. Reconciliation with DOM diffing (PLACEMENT, UPDATE, DELETION)
- * 5. Atomic Commit Phase
- * 6. Functional Components & useState Hook
+ * 5. Atomic Commit Phase with subtree-scoped useEffect cleanups
+ * 6. Functional Components & useState / useEffect / useRef Hooks
  */
 
-// Global reconciliation & fiber state
 let nextUnitOfWork = null;
 let currentRoot = null;
 let wipRoot = null;
@@ -18,7 +17,8 @@ let deletions = null;
 let wipFiber = null;
 let hookIndex = null;
 
-// Environment-safe scheduler
+const FORBIDDEN_DOM_PROPS = new Set(["__proto__", "constructor", "prototype"]);
+
 const scheduleWork = (callback) => {
   if (typeof requestIdleCallback !== "undefined") {
     requestIdleCallback(callback);
@@ -29,7 +29,6 @@ const scheduleWork = (callback) => {
   }
 };
 
-// Safe DOM document accessor (supports both browser window.document and Node test environments)
 function getDocument() {
   if (typeof document !== "undefined") {
     return document;
@@ -45,9 +44,12 @@ export function createElement(type, props, ...children) {
     type,
     props: {
       ...(props || {}),
-      children: children.flat().map((child) =>
-        typeof child === "object" && child !== null ? child : createTextElement(child)
-      ),
+      children: children
+        .flat(Infinity)
+        .filter((child) => child !== null && child !== undefined && typeof child !== "boolean")
+        .map((child) =>
+          typeof child === "object" ? child : createTextElement(child)
+        ),
     },
   };
 }
@@ -74,12 +76,11 @@ function createDom(fiber) {
 }
 
 const isEvent = (key) => key.startsWith("on");
-const isProperty = (key) => key !== "children" && !isEvent(key);
+const isProperty = (key) => key !== "children" && !isEvent(key) && !FORBIDDEN_DOM_PROPS.has(key);
 const isNew = (prev, next) => (key) => prev[key] !== next[key];
 const isGone = (prev, next) => (key) => !(key in next);
 
 function updateDom(dom, prevProps, nextProps) {
-  // Remove old or changed event listeners
   Object.keys(prevProps)
     .filter(isEvent)
     .filter((key) => !(key in nextProps) || isNew(prevProps, nextProps)(key))
@@ -90,7 +91,6 @@ function updateDom(dom, prevProps, nextProps) {
       }
     });
 
-  // Remove deleted properties
   Object.keys(prevProps)
     .filter(isProperty)
     .filter(isGone(prevProps, nextProps))
@@ -98,7 +98,6 @@ function updateDom(dom, prevProps, nextProps) {
       dom[name] = "";
     });
 
-  // Set new or changed properties
   Object.keys(nextProps)
     .filter(isProperty)
     .filter(isNew(prevProps, nextProps))
@@ -106,7 +105,6 @@ function updateDom(dom, prevProps, nextProps) {
       dom[name] = nextProps[name];
     });
 
-  // Add new event listeners
   Object.keys(nextProps)
     .filter(isEvent)
     .filter(isNew(prevProps, nextProps))
@@ -122,14 +120,13 @@ function commitRoot() {
   deletions.forEach(commitWork);
   commitWork(wipRoot.child);
   currentRoot = wipRoot;
-  
-  // Run passive effects after DOM commit
+
   runEffects(wipRoot);
 
   wipRoot = null;
 }
 
-function runCleanups(fiber) {
+function runCleanupsSubtree(fiber, includeSiblings) {
   if (!fiber) return;
   if (fiber.hooks) {
     fiber.hooks.forEach((hook) => {
@@ -143,8 +140,12 @@ function runCleanups(fiber) {
       }
     });
   }
-  if (fiber.child) runCleanups(fiber.child);
-  if (fiber.sibling) runCleanups(fiber.sibling);
+  if (fiber.child) {
+    runCleanupsSubtree(fiber.child, true);
+  }
+  if (includeSiblings && fiber.sibling) {
+    runCleanupsSubtree(fiber.sibling, true);
+  }
 }
 
 function runEffects(fiber) {
@@ -180,19 +181,21 @@ function commitWork(fiber) {
     return;
   }
 
-  // Find parent with a real DOM node (stepping over functional components)
   let domParentFiber = fiber.parent;
-  while (!domParentFiber.dom) {
+  while (domParentFiber && !domParentFiber.dom) {
     domParentFiber = domParentFiber.parent;
   }
-  const domParent = domParentFiber.dom;
+  const domParent = domParentFiber ? domParentFiber.dom : null;
 
-  if (fiber.effectTag === "PLACEMENT" && fiber.dom != null) {
+  if (fiber.effectTag === "PLACEMENT" && fiber.dom != null && domParent) {
     domParent.appendChild(fiber.dom);
   } else if (fiber.effectTag === "UPDATE" && fiber.dom != null) {
     updateDom(fiber.dom, fiber.alternate.props, fiber.props);
   } else if (fiber.effectTag === "DELETION") {
-    commitDeletion(fiber, domParent);
+    runCleanupsSubtree(fiber, false);
+    if (domParent) {
+      commitDeletionDom(fiber, domParent);
+    }
     return;
   }
 
@@ -200,21 +203,23 @@ function commitWork(fiber) {
   commitWork(fiber.sibling);
 }
 
-function commitDeletion(fiber, domParent) {
-  runCleanups(fiber);
+function commitDeletionDom(fiber, domParent) {
+  if (!fiber) return;
   if (fiber.dom) {
     domParent.removeChild(fiber.dom);
-  } else {
-    // Traverse down functional component until a DOM node is found
-    commitDeletion(fiber.child, domParent);
+  } else if (fiber.child) {
+    commitDeletionDom(fiber.child, domParent);
   }
 }
 
 export function render(element, container) {
+  if (!container) {
+    throw new TypeError("render requires a valid container node");
+  }
   wipRoot = {
     dom: container,
     props: {
-      children: [element],
+      children: element == null || typeof element === "boolean" ? [] : [element],
     },
     alternate: currentRoot,
   };
@@ -247,7 +252,6 @@ function performUnitOfWork(fiber) {
     updateHostComponent(fiber);
   }
 
-  // Return next unit of work (Child -> Sibling -> Uncle)
   if (fiber.child) {
     return fiber.child;
   }
@@ -265,18 +269,32 @@ function updateFunctionComponent(fiber) {
   wipFiber = fiber;
   hookIndex = 0;
   wipFiber.hooks = [];
-  const children = [fiber.type(fiber.props)];
-  reconcileChildren(fiber, children.flat());
+  try {
+    const rendered = fiber.type(fiber.props);
+    const children = (Array.isArray(rendered) ? rendered : [rendered])
+      .flat(Infinity)
+      .filter((child) => child !== null && child !== undefined && typeof child !== "boolean");
+    reconcileChildren(fiber, children);
+  } finally {
+    wipFiber = null;
+  }
+}
+
+function assertHookContext(hookName) {
+  if (!wipFiber) {
+    throw new Error(`${hookName} can only be called inside a function component during render`);
+  }
 }
 
 export function useState(initial) {
+  assertHookContext("useState");
   const oldHook =
     wipFiber.alternate &&
     wipFiber.alternate.hooks &&
     wipFiber.alternate.hooks[hookIndex];
 
   const hook = {
-    state: oldHook ? oldHook.state : initial,
+    state: oldHook ? oldHook.state : (typeof initial === "function" ? initial() : initial),
     queue: [],
   };
 
@@ -287,6 +305,9 @@ export function useState(initial) {
 
   const setState = (action) => {
     hook.queue.push(action);
+    if (!currentRoot) {
+      return;
+    }
     wipRoot = {
       dom: currentRoot.dom,
       props: currentRoot.props,
@@ -303,13 +324,17 @@ export function useState(initial) {
 }
 
 export function useEffect(callback, deps) {
+  assertHookContext("useEffect");
   const oldHook =
     wipFiber.alternate &&
     wipFiber.alternate.hooks &&
     wipFiber.alternate.hooks[hookIndex];
 
   const hasChanged = oldHook
-    ? !deps || !oldHook.deps || deps.some((dep, i) => !Object.is(dep, oldHook.deps[i]))
+    ? !deps ||
+      !oldHook.deps ||
+      deps.length !== oldHook.deps.length ||
+      deps.some((dep, i) => !Object.is(dep, oldHook.deps[i]))
     : true;
 
   const hook = {
@@ -325,6 +350,7 @@ export function useEffect(callback, deps) {
 }
 
 export function useRef(initialValue) {
+  assertHookContext("useRef");
   const oldHook =
     wipFiber.alternate &&
     wipFiber.alternate.hooks &&
@@ -347,9 +373,9 @@ function updateHostComponent(fiber) {
   reconcileChildren(fiber, fiber.props.children);
 }
 
-function reconcileChildren(wipFiber, elements) {
+function reconcileChildren(parentFiber, elements) {
   let index = 0;
-  let oldFiber = wipFiber.alternate && wipFiber.alternate.child;
+  let oldFiber = parentFiber.alternate && parentFiber.alternate.child;
   let prevSibling = null;
 
   while (index < elements.length || oldFiber != null) {
@@ -359,29 +385,26 @@ function reconcileChildren(wipFiber, elements) {
     const sameType = oldFiber && element && element.type === oldFiber.type;
 
     if (sameType) {
-      // Update the node with new props
       newFiber = {
         type: oldFiber.type,
         props: element.props,
         dom: oldFiber.dom,
-        parent: wipFiber,
+        parent: parentFiber,
         alternate: oldFiber,
         effectTag: "UPDATE",
       };
     }
     if (element && !sameType) {
-      // Add this new node
       newFiber = {
         type: element.type,
         props: element.props,
         dom: null,
-        parent: wipFiber,
+        parent: parentFiber,
         alternate: null,
         effectTag: "PLACEMENT",
       };
     }
     if (oldFiber && !sameType) {
-      // Delete the oldFiber's node
       oldFiber.effectTag = "DELETION";
       deletions.push(oldFiber);
     }
@@ -390,13 +413,15 @@ function reconcileChildren(wipFiber, elements) {
       oldFiber = oldFiber.sibling;
     }
 
-    if (index === 0) {
-      wipFiber.child = newFiber;
-    } else if (element && prevSibling) {
-      prevSibling.sibling = newFiber;
+    if (newFiber) {
+      if (!parentFiber.child) {
+        parentFiber.child = newFiber;
+      } else if (prevSibling) {
+        prevSibling.sibling = newFiber;
+      }
+      prevSibling = newFiber;
     }
 
-    prevSibling = newFiber;
     index++;
   }
 }
@@ -408,4 +433,3 @@ export default {
   useEffect,
   useRef,
 };
-

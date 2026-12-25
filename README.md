@@ -1,32 +1,71 @@
 # js-didact
 
-A React-compatible Fiber reconciler and Hooks runtime written in pure ES modules with zero external dependencies.
+A React-compatible Fiber reconciler and Hooks runtime written in pure JavaScript ES modules with zero external dependencies.
 
-Rendering breaks UI updates into small fiber units of work, reconciles elements against the previous fiber tree via `alternate` links, supports function components with stateful `useState` and cleanup `useEffect` hooks, and commits DOM mutations in one atomic phase.
+Rendering decomposes UI trees into Fiber nodes linked by `child`, `sibling`, `parent`, and `alternate` pointers, schedules work cooperatively inside a time-sliced work loop, reconciles element trees into `PLACEMENT`, `UPDATE`, and `DELETION` effects, supports `useState`, `useEffect` (with subtree-scoped cleanups), and `useRef`, and commits DOM mutations atomically.
 
 ## Architecture
 
 ```text
+createElement(type, props, ...children)  [filters null/undefined/boolean]
+   |
+   v
+render(element, container)  --> queues wipRoot on cooperative scheduleWork()
+   |
+   v
+workLoop(deadline)          --> performUnitOfWork() -> Function / Host Fibers
+   |                             reconcileChildren() builds PLACEMENT / UPDATE / DELETION
+   v
+commitRoot()                --> atomic DOM mutations + subtree-scoped cleanups
+   |                             -> post-commit runEffects()
+   `--> Hooks (useState / useEffect / useRef) stored per fiber.hooks[]
+```
+
+```text
 src/
-`-- didact.js            # createElement, work loop, Fiber reconciliation, hooks, commit phase
+`-- didact.js               # createElement, cooperative work loop, reconciler, hooks, commit phase
 tests/
-|-- didact.test.js       # Core reconciliation, DOM diffing, and re-render tests
-`-- didact_advanced.test.js # Error handling, useEffect cleanup, and nested function components
+|-- didact.test.js          # Core VNode creation, mounting, and useState reconciliation tests
+`-- didact_advanced.test.js # Effects, sibling-safe cleanups, refs, null components, hook guards
 examples/
-`-- index.html           # Standalone interactive browser example
+`-- index.html              # Standalone interactive browser example
 ```
 
 ## Quick Start
+
+Run the Node.js test suite (zero npm packages required):
 
 ```bash
 npm test
 ```
 
-Running `npm test` executes `node --test tests/*.test.js` across both the core and advanced suites (7 test cases). To view `examples/index.html`, serve the directory over any static HTTP server in a browser.
+Sample output:
 
-## Scope Boundaries
+```text
+# tests 9
+# pass 9
+# fail 0
+```
 
-Synthetic browser events and full CSS-in-JS systems are intentionally omitted; event handlers attach directly onto DOM properties during the commit phase.
+## Programmatic Usage
+
+```js
+import Didact, { createElement, render, useState } from "./src/didact.js";
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return createElement("button", { onClick: () => setCount((c) => c + 1) }, `Count: ${count}`);
+}
+
+render(createElement(Counter), document.getElementById("root"));
+```
+
+## Design Trade-Offs and Scope
+
+- **Environment-agnostic DOM bridge**: Works in browsers via global `document` and in headless Node tests via `globalThis.__didact_document`, falling back from `requestIdleCallback` to `setImmediate`/`setTimeout`.
+- **Subtree-scoped effect cleanup**: Deleting a fiber runs cleanups only across the deleted fiber and its descendants, preventing sibling effects from being torn down prematurely.
+- **Direct DOM event listeners**: Event handlers (`onClick`, `onInput`) attach directly to DOM nodes rather than implementing React's delegated SyntheticEvent pool.
+- **Positional child diffing**: `reconcileChildren` matches siblings by index and element `type`; `key`-based list reordering, portals, and error boundaries are outside scope.
 
 ## License
 
