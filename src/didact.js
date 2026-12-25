@@ -207,8 +207,12 @@ function commitDeletionDom(fiber, domParent) {
   if (!fiber) return;
   if (fiber.dom) {
     domParent.removeChild(fiber.dom);
-  } else if (fiber.child) {
-    commitDeletionDom(fiber.child, domParent);
+  } else {
+    let child = fiber.child;
+    while (child) {
+      commitDeletionDom(child, domParent);
+      child = child.sibling;
+    }
   }
 }
 
@@ -221,7 +225,7 @@ export function render(element, container) {
     props: {
       children: element == null || typeof element === "boolean" ? [] : [element],
     },
-    alternate: currentRoot,
+    alternate: currentRoot && currentRoot.dom === container ? currentRoot : null,
   };
   deletions = [];
   nextUnitOfWork = wipRoot;
@@ -273,7 +277,8 @@ function updateFunctionComponent(fiber) {
     const rendered = fiber.type(fiber.props);
     const children = (Array.isArray(rendered) ? rendered : [rendered])
       .flat(Infinity)
-      .filter((child) => child !== null && child !== undefined && typeof child !== "boolean");
+      .filter((child) => child !== null && child !== undefined && typeof child !== "boolean")
+      .map((child) => (typeof child === "object" ? child : createTextElement(child)));
     reconcileChildren(fiber, children);
   } finally {
     wipFiber = null;

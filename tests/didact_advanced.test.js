@@ -253,3 +253,36 @@ test("hooks called outside function component throw clear error and conditional 
   assert.equal(vnode.props.children.length, 1);
   assert.equal(vnode.props.children[0].props.nodeValue, "visible");
 });
+
+test("unmounting an array-returning function component removes all sibling DOM nodes", async () => {
+  const container = globalThis.__didact_document.createElement("div");
+
+  function Pair() {
+    return [
+      Didact.createElement("span", null, "first"),
+      Didact.createElement("span", null, "second"),
+    ];
+  }
+
+  Didact.render(Didact.createElement("div", null, Didact.createElement(Pair)), container);
+  await new Promise((r) => setTimeout(r, 40));
+  const wrapper = container.childNodes[0];
+  assert.equal(wrapper.childNodes.length, 2);
+
+  Didact.render(Didact.createElement("div", null), container);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(wrapper.childNodes.length, 0);
+});
+
+test("function component returning primitive string or number renders text node", async () => {
+  const container = globalThis.__didact_document.createElement("div");
+
+  function Label() {
+    return "plain-text-return";
+  }
+
+  Didact.render(Didact.createElement(Label), container);
+  await new Promise((r) => setTimeout(r, 40));
+  assert.equal(container.childNodes.length, 1);
+  assert.equal(container.childNodes[0].nodeValue, "plain-text-return");
+});
