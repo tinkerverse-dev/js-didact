@@ -1,5 +1,8 @@
 # js-didact
 
+[![CI](https://github.com/tinkerverse-dev/js-didact/actions/workflows/ci.yml/badge.svg)](https://github.com/tinkerverse-dev/js-didact/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+
 A React-compatible Fiber reconciler and Hooks runtime written in pure JavaScript ES modules with zero external dependencies.
 
 Rendering decomposes UI trees into Fiber nodes linked by `child`, `sibling`, `parent`, and `alternate` pointers, schedules work cooperatively inside a time-sliced work loop, reconciles element trees into `PLACEMENT`, `UPDATE`, and `DELETION` effects, supports `useState`, `useEffect` (with subtree-scoped cleanups), and `useRef`, and commits DOM mutations atomically.
